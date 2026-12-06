@@ -10,20 +10,21 @@
  * Needs a runtime built with the bundle in it:
  *   (cd web && npm run build:spa)
  *   cargo build --bin omar --features ui
+ *   (cd lang && lake build omarc)
  *   node --test tests/serve-ui.test.mjs
  * Skips itself when that binary is absent or was built without the feature.
  */
 
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { request as httpRequest } from "node:http";
 import { gunzipSync } from "node:zlib";
 import { resolve } from "node:path";
 import test, { after, before, describe } from "node:test";
 
-import { chromium } from "@playwright/test";
+import { chromium, expect } from "@playwright/test";
 
 const OMAR_BIN = process.env.OMAR_BIN ?? resolve("../target/debug/omar");
 const PORT = Number(process.env.SERVE_UI_PORT ?? 7356);
@@ -156,6 +157,47 @@ describe("omar serve --ui", { skip: AVAILABLE ? false : "no bundled runtime" }, 
       // Rendered only after `/v1/agent` answered, so this is the round trip.
       await page.locator(".backend-trigger").first().waitFor({ timeout: 10_000 });
       assert.deepEqual(errors, []);
+    } finally {
+      await browser.close();
+    }
+  });
+
+  test("stock and target prompts wait for separate answers and compute the shortage", async () => {
+    const program = readFileSync(new URL("../../workflows/ArtRoom.omar", import.meta.url), "utf8");
+    const browser = await chromium.launch();
+    try {
+      const page = await browser.newPage();
+      for (const [stock, target, expected] of [[7, 12, 5], [15, 12, 0]]) {
+        const admission = await page.request.post(`${ORIGIN}/v1/runs`, {
+          data: { program, filename: "ArtRoom.omar" },
+        });
+        assert.ok(admission.ok(), await admission.text());
+        const runPath = `/v1/runs/${(await admission.json()).run_id}`;
+        const steps = [
+          ["How many glue sticks are currently on the shelf?", stock],
+          ["What should the total number of glue sticks be after restocking?", target],
+        ];
+        for (const [question, count] of steps) {
+          await page.goto(ORIGIN);
+          const review = page.getByRole("button", { name: "Review", exact: true });
+          await expect(review).toHaveCount(1, { timeout: 30_000 });
+          await review.click();
+          const dialog = page.getByRole("dialog", { name: question, exact: true });
+          await expect(dialog.getByRole("heading", { name: question, exact: true })).toBeVisible();
+          const field = dialog.getByRole("textbox");
+          await expect(field).toBeEmpty();
+          await field.fill(String(count));
+          const submitted = page.waitForResponse(response =>
+            response.request().method() === "POST" && response.url().endsWith(`${runPath}/panel`)
+          );
+          await dialog.getByRole("button", { name: "Submit response & continue" }).click();
+          assert.ok((await submitted).ok());
+        }
+        await expect.poll(async () => {
+          const record = await (await page.request.get(ORIGIN + runPath)).json();
+          return { status: record.status, count: record.outputs?.["supply.to_buy"] };
+        }, { timeout: 30_000 }).toEqual({ status: "completed", count: expected });
+      }
     } finally {
       await browser.close();
     }
