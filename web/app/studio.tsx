@@ -1956,7 +1956,7 @@ function StudioWorkspace({ serveUrl = "", historyUrl, designAgent, selectedId, o
           <ul>
             {waiting.map((item) => (
               <li key={item.task_id}>
-                <span>{responseGuide(item).title} · {item.agent}</span>
+                <span>{responseGuide(item, snapshot).title} · {item.agent}</span>
                 <button type="button" className="primary-button" onClick={() => setPanelAgent(item.agent)}>Review</button>
               </li>
             ))}

@@ -19,3 +19,25 @@ test('copy comes only from the invocation, never from request fields or names', 
   const request = {...invocation, agent:'prepare.chatgpt', trigger_values:{request:{productionAuthorized:false, dateNewYork:null, storyBrief:null}}};
   assert.deepEqual(responseGuide(request), responseGuide(invocation));
 });
+
+test('the authored question tells a preference from an observed count, even with the same output', () => {
+  const count = { ...invocation, reaction: 'order.read', allowed_effects: { 'order.quantity': 'int' } };
+  const snapshot = { reactions: [{ name: count.reaction, title: 'Choose the notebook quantity' }] };
+  for (const question of ['How many notebooks would you like a quote for?', 'How many notebooks are on the shelf right now?']) {
+    const details = 'Enter a whole number from 1 to 100.';
+    const copy = responseGuide({ ...count, prompt: question + '\n' + details }, snapshot);
+    assert.equal(copy.title, question);
+    assert.equal(copy.summary, details);
+    assert.deepEqual(copy.instructions, []);
+    assert.equal(copy.showFullInstructions, false);
+  }
+  const legacy = responseGuide({ ...count, prompt: 'Enter 3 for the sample order.' }, snapshot);
+  assert.equal(legacy.title, 'Choose the notebook quantity');
+  assert.equal(legacy.summary, 'Enter 3 for the sample order.');
+});
+
+test('a question keeps long instructions accessible and leaves a later question inside a manual task', () => {
+  const long = 'How many bottles did you count? Include sealed bottles. ' + 'Additional instructions. '.repeat(20);
+  assert.equal(responseGuide({ ...invocation, prompt: long }).showFullInstructions, true);
+  assert.equal(responseGuide({ ...invocation, prompt: 'Review the packet. Is it complete?' }).title, 'Submit a response');
+});

@@ -1,6 +1,6 @@
 "use client";
 
-import { type FormEvent, useEffect, useId, useMemo, useRef, useState } from "react";
+import { type ChangeEvent, type FormEvent, useEffect, useId, useMemo, useRef, useState } from "react";
 import { formatDuration, parseInputValue, type DiagramSnapshot, type PendingInvocation } from "./lib/protocol";
 import { exclusiveOutputs, fieldLabel, prettyValue, responseGuide } from "./lib/response-guide";
 
@@ -25,7 +25,7 @@ export function PortPanel({ agent, snapshot, pending, next, sending, onAnswer, o
     const ports = (ids: string[]) => snapshot.ports.filter(p => ids.includes(p.id));
     return { reads: ports(mine.flatMap(r => r.triggers)), writes: ports(mine.flatMap(r => r.effects)) };
   }, [agent, snapshot]);
-  const first = pending[0] ? responseGuide(pending[0]) : null;
+  const first = pending[0] ? responseGuide(pending[0], snapshot) : null;
   return (
     <dialog ref={dialog} className="port-panel" aria-labelledby={titleId} onCancel={onClose}>
       <header className="port-panel-head">
@@ -33,9 +33,9 @@ export function PortPanel({ agent, snapshot, pending, next, sending, onAnswer, o
         <button type="button" className="port-panel-close" onClick={onClose} autoFocus>Close</button>
       </header>
       <div className="port-panel-body">
-        {pending.map(invocation => <Waiting key={invocation.task_id} invocation={invocation} sending={sending} onAnswer={onAnswer} />)}
+        {pending.map((invocation, index) => <Waiting key={invocation.task_id} invocation={invocation} copy={responseGuide(invocation, snapshot)} showTitle={index > 0} sending={sending} onAnswer={onAnswer} />)}
         {!pending.length ? <p className="port-panel-idle">This step is not waiting for a response. You can close this panel.</p> : null}
-        {!pending.length && next ? <button type="button" className="primary-button port-panel-next" onClick={() => onOpen(next.agent)}>Next response: {responseGuide(next).title} · {next.agent}</button> : null}
+        {!pending.length && next ? <button type="button" className="primary-button port-panel-next" onClick={() => onOpen(next.agent)}>Next response: {responseGuide(next, snapshot).title} · {next.agent}</button> : null}
         <details className="port-details"><summary>Technical details</summary>
           <p>Step: <code>{agent}</code></p>
           <PortList label="Input values" ports={wiring.reads} /><PortList label="Output values" ports={wiring.writes} />
@@ -52,9 +52,11 @@ function PortList({ label, ports }: { label: string; ports: DiagramSnapshot["por
     <span className="port-row-tag">{port.last_tag ? `${formatDuration(port.last_tag.timestamp)}:${port.last_tag.microstep}` : ""}</span>
   </div>)}</div>;
 }
-function Waiting({ invocation, sending, onAnswer }: { invocation: PendingInvocation; sending: boolean; onAnswer: Answer }) {
-  const copy = responseGuide(invocation);
+function Waiting({ invocation, copy, showTitle, sending, onAnswer }: {
+  invocation: PendingInvocation; copy: ReturnType<typeof responseGuide>; showTitle: boolean; sending: boolean; onAnswer: Answer;
+}) {
   const alternatives = exclusiveOutputs(invocation);
+  const fieldId = useId();
   const [selected, setSelected] = useState(alternatives?.[0] || "");
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [signals, setSignals] = useState<Record<string, boolean>>({});
@@ -82,21 +84,38 @@ function Waiting({ invocation, sending, onAnswer }: { invocation: PendingInvocat
     }
   }
   return <form className="port-waiting" onSubmit={submit}>
-    <p className="port-response-summary">{copy.summary}</p>
-    <ol className="port-instructions">{copy.instructions.map((line, i) => <li key={i}>{line}</li>)}</ol>
-    <details className="port-details"><summary>Full instructions</summary><p className="port-waiting-prompt">{invocation.prompt}</p></details>
+    {showTitle && <h3>{copy.title}</h3>}
+    {copy.summary && <p className="port-response-summary">{copy.summary}</p>}
+    {copy.instructions.length > 0 && <ol className="port-instructions">{copy.instructions.map((line, i) => <li key={i}>{line}</li>)}</ol>}
+    {copy.showFullInstructions && <details className="port-details"><summary>Full instructions</summary><p className="port-waiting-prompt">{invocation.prompt}</p></details>}
     {alternatives ? <fieldset className="port-outcomes"><legend>What are you submitting?</legend>{alternatives.map(port => <label key={port}>
       <input type="radio" name={`outcome-${invocation.task_id}`} value={port} checked={selected === port} disabled={sending} onChange={() => { setSelected(port); setError(""); }} />
       {fieldLabel(port)}
     </label>)}</fieldset> : null}
-    {effects.map(([port, type]) => <label className={`port-field${bad.includes(port) ? " invalid" : ""}`} key={port}>
-      <span className="port-field-name">{fieldLabel(port)}</span>
-      <span className="port-field-help">{type === "signal" ? "Check to send this signal." : `Enter the requested ${type === "string" ? "text" : type} value.`}</span>
-      {type === "signal" ? <input type="checkbox" checked={!!signals[port]} onChange={e => setSignals(v => ({ ...v, [port]: e.target.checked }))} disabled={sending} /> :
-        <textarea rows={4} value={draft[port] ?? ""} disabled={sending || submitted} onChange={e => { setDraft(v => ({ ...v, [port]: e.target.value })); setError(""); }} aria-invalid={bad.includes(port) || undefined} placeholder="Paste your response here…" />}
-      {bad.includes(port) ? <span className="port-field-problem" role="alert">{`Enter a valid ${type} value.`}</span> : null}
-    </label>)}
-    <div className="port-response-footer"><p>{copy.next}</p>
+    {effects.map(([port, type]) => {
+      const numeric = type === "int" || type === "float";
+      const invalid = bad.includes(port);
+      const valueProps = {
+        value: draft[port] ?? "",
+        disabled: sending || submitted,
+        "aria-invalid": invalid || undefined,
+        onChange(event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) {
+          const value = event.target.value;
+          setDraft(current => ({ ...current, [port]: value }));
+          setError("");
+        },
+      };
+      return <label className={`port-field${invalid ? " invalid" : ""}`} key={port}>
+        <span className="port-field-name">{fieldLabel(port)}</span>
+        {!numeric && <span className="port-field-help">{type === "signal" ? "Check to send this signal." : `Enter the requested ${type === "string" ? "text" : type} value.`}</span>}
+        {numeric ? <input {...valueProps} aria-label={fieldLabel(port)} aria-describedby={invalid ? `${fieldId}-${port}-error` : undefined}
+          inputMode={type === "int" ? "numeric" : "decimal"} placeholder={type === "int" ? "Whole number" : "Number"} /> :
+          type === "signal" ? <input type="checkbox" checked={!!signals[port]} onChange={e => setSignals(v => ({ ...v, [port]: e.target.checked }))} disabled={sending} /> :
+          <textarea {...valueProps} rows={4} placeholder="Paste your response here…" />}
+        {invalid && <span id={`${fieldId}-${port}-error`} className="port-field-problem" role="alert">{numeric ? (type === "int" ? "Enter a whole number." : "Enter a number.") : `Enter a valid ${type} value.`}</span>}
+      </label>;
+    })}
+    <div className="port-response-footer">{copy.next && <p>{copy.next}</p>}
       {error ? <p role="alert" className="port-field-problem">{error}</p> : null}
       {submitted ? <p role="status">Response accepted.</p> : null}
       <button className="primary-button" type="submit" disabled={sending || submitted || !valid}>{sending ? "Submitting…" : button}</button>

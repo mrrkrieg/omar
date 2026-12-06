@@ -185,6 +185,15 @@ Keep backend/agent names in execution settings. Never imply that configured
 connections have been tested. When instructions or connections change, reconsider
 both title and description; do not carry obsolete claims into the revised design.
 
+When a Web task collects a value from a person during a run, start its execution
+prompt with the exact question they should see. Name the item and the decision
+or observation in everyday language. For a preference, ask “How many notebooks
+would you like a quote for?” For a current count, ask “How many notebooks are on
+the shelf right now?” Use the workflow's own item, unit and time frame. Follow
+the question with the actual format or permitted range when relevant. Give a
+sample only if it helps, label it as an example, and leave the choice to the
+person. Check that the question makes sense without the field name.
+
 The canvas shows the title; the details popup shows the full description.
 The execution prompt remains the complete instructions. Task copy does not
 change IDs, agents, triggers, output contracts, deadlines or connections.
